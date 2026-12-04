@@ -11,17 +11,30 @@ const normPath = path.join(
     __dirname, "../../modelo/normalizacion.json"
 );
 
+// Versión del modelo (contrato: GET /ready devuelve "modelVersion")
+const MODEL_VERSION = process.env.MODEL_VERSION || "v1.0";
+
 // Cargar parámetros de normalización
 const norm = JSON.parse(
     fs.readFileSync(normPath, "utf8")
 );
 
-let session;
+let session = null;
 
 // Inicializar el modelo
 async function initModel() {
     session = await ort.InferenceSession.create(modelPath);
     console.log("Modelo ONNX cargado correctamente");
+    console.log("Entrada:", session.inputNames, "Salida:", session.outputNames);
+}
+
+// ¿Está la sesión de ONNX Runtime creada y lista?
+function isReady() {
+    return session !== null;
+}
+
+function getModelVersion() {
+    return MODEL_VERSION;
 }
 
 // Obtener nombres de las características
@@ -32,7 +45,14 @@ function getFeatures() {
 // Realizar predicción
 async function predict(features) {
 
-    // Validar entrada
+    // Si el modelo no está cargado no se puede predecir (contrato: 503)
+    if (!isReady()) {
+        const error = new Error("Model is not ready");
+        error.status = 503;
+        throw error;
+    }
+
+    // Validar entrada: array de 7 números finitos (contrato: 400)
     if (
         !Array.isArray(features) ||
         features.length !== norm.mean.length ||
@@ -73,8 +93,10 @@ async function predict(features) {
         (performance.now() - inicio).toFixed(2)
     );
 
-    const prediction = resultado[session.outputNames[0]].data[0];
-
+    // El tensor de salida es Float32: lo pasamos a Number normal
+    const prediction = Number(
+        resultado[session.outputNames[0]].data[0]
+    );
 
     // Devolver los valores
     return {
@@ -85,6 +107,8 @@ async function predict(features) {
 
 module.exports = {
     initModel,
+    isReady,
+    getModelVersion,
     getFeatures,
     predict
 };
